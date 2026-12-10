@@ -1,5 +1,12 @@
 import Foundation
+// Swift 6 compilers: an access-level import keeps IdentityFraud out of the public
+// interface without the deprecated `@_implementationOnly` (which warns when the
+// module isn't built with library evolution). Older compilers keep the old form.
+#if compiler(>=6.0)
+internal import IdentityFraud
+#else
 @_implementationOnly import IdentityFraud
+#endif
 
 // MARK: - Public → IdentityFraud enum bridges
 // IdentityFraud is `@_implementationOnly`, so callers see only the public

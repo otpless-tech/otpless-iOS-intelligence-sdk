@@ -1,6 +1,13 @@
 import Foundation
 import OtplessEventIO
+// Swift 6 compilers: an access-level import keeps IdentityFraud out of the public
+// interface without the deprecated `@_implementationOnly` (which warns when the
+// module isn't built with library evolution). Older compilers keep the old form.
+#if compiler(>=6.0)
+internal import IdentityFraud
+#else
 @_implementationOnly import IdentityFraud
+#endif
 
 internal final class DeviceIntelligenceManager: @unchecked Sendable {
 
@@ -146,13 +153,13 @@ internal final class DeviceIntelligenceManager: @unchecked Sendable {
         guard let updateInfo else { return }
         let builder = UpdateOption.UpdateOptionBuilder()
         if let phoneInput = updateInfo.phoneInputType {
-            builder.setPhoneInputType(phoneInput.identityFraudValue)
+            _ = builder.setPhoneInputType(phoneInput.identityFraudValue)
         }
         if let otpInput = updateInfo.otpInputType {
-            builder.setOtpInputType(otpInput.identityFraudValue)
+            _ = builder.setOtpInputType(otpInput.identityFraudValue)
         }
         if let userEvent = updateInfo.userEventType {
-            builder.setUserEventType(userEvent.identityFraudValue)
+            _ = builder.setUserEventType(userEvent.identityFraudValue)
         }
         if let attrs = updateInfo.additionalInput, !attrs.isEmpty {
             _ = builder.setAdditionalAttributes(attrs)

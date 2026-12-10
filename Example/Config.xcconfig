@@ -1,6 +1,0 @@
-// Build settings shared by every configuration of the example app.
-// Put your own values in Secrets.xcconfig (gitignored) — copy Secrets.example.xcconfig.
-
-OTPLESS_APP_ID =
-
-#include? "Secrets.xcconfig"

@@ -9,6 +9,3 @@ DerivedData/
 .otpless-debug
 CLAUDE.md
 docs/
-
-# Example app secrets (copy Example/Secrets.example.xcconfig)
-Example/Secrets.xcconfig

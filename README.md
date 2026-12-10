@@ -43,6 +43,7 @@ Using dfrId (server-side)
 - [Response Reference](#response-reference)
 - [Error Reference](#error-reference)
 - [SwiftUI Example](#swiftui-example)
+- [Example App](#example-app)
 - [Objective-C Integration](#objective-c-integration)
 - [Troubleshooting](#troubleshooting)
 - [Changelog](#changelog)
@@ -587,6 +588,18 @@ struct LoginView: View {
 
 ---
 
+## Example App
+
+`Example/` contains a runnable SwiftUI sample, `OTPlessIntelligenceExample`. It mirrors the Intelligence screen of the Android sample app: it initializes the SDK on launch, shows the init status, and has a **Get intelligence** button that shows the `dfrId`, risk flags and the full response, or the error.
+
+1. Copy `Example/Secrets.example.xcconfig` to `Example/Secrets.xcconfig`. That file is gitignored.
+2. Set `OTPLESS_APP_ID` in it.
+3. Open `Example/OTPlessIntelligenceExample.xcodeproj` and run the `OTPlessIntelligenceExample` scheme on iOS 15+. For device runs, choose your signing team.
+
+The app depends on this repository's `Package.swift` through a local path, so SDK changes are picked up on the next build. Signals are more complete on a real device than in the Simulator.
+
+---
+
 ## Objective-C Integration
 
 `initialize` and the callback form of `fetchIntelligence` are bridged directly — no Swift shim required.
@@ -704,6 +717,10 @@ Always test on a **real device** before App Store submission — some signals ar
 ---
 
 ## Changelog
+
+### Unreleased
+- Fixed `fetchIntelligence` hanging forever when the IdentityFraud engine never calls back (for example, location access is granted but no fix arrives). Each engine call now times out after 15 s and fails with `.intelligenceError` ("Device intelligence timed out after 15s"). A timeout is not retried.
+- Added a SwiftUI example app in `Example/`.
 
 ### 1.3.0
 - Explicitly set the IdentityFraud (Sign3) environment to `PROD`.

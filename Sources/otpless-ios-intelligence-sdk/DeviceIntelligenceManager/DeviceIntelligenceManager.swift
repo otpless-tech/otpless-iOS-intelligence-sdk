@@ -287,21 +287,50 @@ internal final class DeviceIntelligenceManager: @unchecked Sendable {
         Int(Date().timeIntervalSince1970 * 1000)
     }
 
+    /// Longest a single IdentityFraud `getIntelligence` call may take before it is
+    /// treated as failed. Without it, a callback that never fires (e.g. no location
+    /// fix available) leaves `fetchIntelligence` waiting forever.
+    private static let engineTimeoutMs: UInt64 = 15_000
+
+    /// One engine call, resolved by whichever comes first: the IdentityFraud
+    /// callback or the timeout. A callback arriving after the timeout is ignored.
+    @available(iOS 15.0, *)
+    private func runEngineOnce(timeoutMs: UInt64) async -> (result: SDKCallbackResult, timedOut: Bool) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<(result: SDKCallbackResult, timedOut: Bool), Never>) in
+            let gate = ResumeOnce(continuation)
+
+            IdentitySDK.getInstance().getIntelligence(
+                listener: BridgeListener { r, e in
+                    gate.resume((SDKCallbackResult(response: r, error: e), false))
+                }
+            )
+
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(timeoutMs))) {
+                let error = IntelligenceError(
+                    requestId: OtplessEventIO.shared.trackingIds.sessionId,
+                    errorMessage: "Device intelligence timed out after \(timeoutMs / 1000)s"
+                )
+                gate.resume((SDKCallbackResult(response: nil, error: error), true))
+            }
+        }
+    }
+
     @available(iOS 15.0, *)
     private func runEngineWithRetry() async -> SDKCallbackResult {
         var backoff = BackoffTimer(baseDelayMs: 500, maxAttempts: 4)
         var lastResult = SDKCallbackResult(response: nil, error: nil)
 
         while true {
-            let result = await withCheckedContinuation { (continuation: CheckedContinuation<SDKCallbackResult, Never>) in
-                IdentitySDK.getInstance().getIntelligence(
-                    listener: BridgeListener { r, e in
-                        continuation.resume(returning: SDKCallbackResult(response: r, error: e))
-                    }
-                )
-            }
+            let (result, timedOut) = await runEngineOnce(timeoutMs: Self.engineTimeoutMs)
 
             if result.response != nil {
+                return result
+            }
+
+            // The engine waits for inputs such as a location fix; if one never arrives,
+            // asking again would only wait again. Fail right away.
+            if timedOut {
+                OTPlessLogger.log("Engine timed out after \(Self.engineTimeoutMs)ms", level: .error)
                 return result
             }
 
@@ -330,6 +359,26 @@ internal final class DeviceIntelligenceManager: @unchecked Sendable {
 private struct SDKCallbackResult: @unchecked Sendable {
     let response: IntelligenceResponse?
     let error: IntelligenceError?
+}
+
+// MARK: - ResumeOnce
+// Lets two racing sources (engine callback, timeout) share one continuation:
+// the first resume wins and later ones are dropped instead of crashing.
+private final class ResumeOnce<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: T) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
+    }
 }
 
 // MARK: - BridgeListener

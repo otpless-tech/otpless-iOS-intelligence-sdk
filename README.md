@@ -73,7 +73,7 @@ Using dfrId (server-side)
    ```
    https://github.com/otpless-tech/otpless-ios-intelligence-sdk
    ```
-3. Set version rule to **Up to Next Major Version** from `1.3.0`
+3. Set version rule to **Up to Next Major Version** from `2.1.0`
 4. Select **OTPlessIntelligence** and add to your target
 
 **Via Package.swift:**
@@ -82,7 +82,7 @@ Using dfrId (server-side)
 dependencies: [
     .package(
         url: "https://github.com/otpless-tech/otpless-ios-intelligence-sdk",
-        from: "1.3.0"
+        from: "2.1.0"
     )
 ],
 targets: [
@@ -104,7 +104,7 @@ platform :ios, '13.0'
 
 target 'YourApp' do
   use_frameworks!
-  pod 'OTPlessIntelligence', '~> 1.3.0'
+  pod 'OTPlessIntelligence', '~> 2.1.0'
 end
 ```
 
@@ -347,6 +347,90 @@ iOS App                    Your Backend Server        OTPless Platform
     │                              │<── full intelligence report ────────────│
     │<── risk decision ───────────│                        │
 ```
+
+---
+
+### Step 5 — Device check (`getDI`) and monitoring
+
+`getDI` runs an on-demand device check over the attested, signed API. It returns the server's response as it is, in
+`DIResponse.data`, so new fields reach your app without an SDK update. `data["dfrId"]` is for your backend's decision
+lookup (valid 2 minutes, single use). It never kills the app.
+
+The SDK fetches intelligence first (waiting at most 2 s for its init) and sends the result, or its failure, to the
+server. If the server can't be reached (no internet, a timeout), `getDI` returns the intelligence result built on the
+device in the same shape, with an empty `dfrId` and `diResult.recommendedAction == "CHECK_NETWORK"`. If intelligence
+failed too, it throws `INTELLIGENCE_FETCH`. A TLS or SSL pinning failure is never treated as offline: it throws.
+`getDI` waits at most 30 s in all (setup, intelligence and the device check); past that the server counts as
+unreachable.
+
+The response is nested like this (the offline result has the same nesting, without `score`, `riskBand` and
+`reasonCodes`):
+
+```json
+{
+  "dfrId": "drfId_3f2a", "sdkAction": "NONE", "configVersion": 4,
+  "diResult": {
+    "signals": {
+      "status": "SUCCESS", "deviceId": "d_12ab",
+      "riskAssessment": { "sessionRiskLevel": "LOW", "deviceRiskLevel": "LOW", "flags": { "isJailBroken": false } },
+      "deviceContext": { "os": "IOS", "brand": "Apple", "model": "iPhone16,1", "osVersion": "18.2" },
+      "networkContext": { "ipAddress": "49.36.x.x", "isp": "Jio" }
+    },
+    "score": 12, "riskBand": "LOW", "reasonCodes": [], "recommendedAction": "ALLOW"
+  }
+}
+```
+
+```swift
+do {
+    let result = try await OTPlessIntelligence.shared.getDI(
+        request: DIRequest(intent: "LOGIN", userRef: userId, contextHash: hash)
+    )
+    let dfrId = result.data["dfrId"] as? String ?? ""
+    if dfrId.isEmpty {
+        // Server not reached: result built on the device (recommendedAction CHECK_NETWORK). No server decision.
+    } else {
+        sendToBackend(dfrId)
+    }
+    let diResult = result.data["diResult"] as? [String: Any]
+    let signals = diResult?["signals"] as? [String: Any]
+    let flags = (signals?["riskAssessment"] as? [String: Any])?["flags"] as? [String: Any]
+} catch let error as DIError {
+    // error.step: NOT_INITIALIZED, NETWORK, ATTESTATION, BOOTSTRAP, CONFIG, INTELLIGENCE_INIT, INTELLIGENCE_FETCH, DEVICE_CHECK
+}
+```
+
+When the dashboard turns monitoring on, the SDK checks the device each time the app comes to the foreground and on
+a heartbeat while it stays there. With Protect on, the server can answer `KILL` and the SDK ends the app. Otherwise
+each result reaches your monitor callback (on a background thread). A check that couldn't reach the server arrives as
+a failure with step `NETWORK`, and monitoring carries on. If device setup fails, monitoring is terminated and the
+callback gets that `DIError` once; a later `getDI` starts setup again:
+
+```swift
+OTPlessIntelligence.shared.setMonitorCallback { result in
+    switch result {
+    case .success(let response): print(response.data)
+    case .failure(let error) where error.step == .NETWORK: print("check offline, monitoring continues")
+    case .failure(let error): print("monitoring terminated:", error.step, error.message) // e.g. ATTESTATION, BOOTSTRAP
+    }
+}
+```
+
+To stop monitoring (and with it Protect's `KILL`), e.g. once the screen that needed it is left, call
+`OTPlessIntelligence.shared.stopMonitoring()`. The next `getDI` starts it again if the backend config has it on.
+
+To update the intelligence SDK while the app runs, call `updateIntelligenceState`. Calls made before the SDK has
+started are kept and applied once it does:
+
+```swift
+OTPlessIntelligence.shared.updateIntelligenceState(.info(UpdateInfo(userId: userId)))
+OTPlessIntelligence.shared.updateIntelligenceState(.screenProtection(startCapture: true, viewController: self))
+```
+
+Objective-C: `getDIWithIntent:userRef:contextHash:authRequestId:updateInfo:completion:` and `setMonitorCallback:`
+give the result as a dictionary (`DIResponse.toDictionary()`, the server's response) and failures as an `NSError` in
+`DIError.errorDomain`. `stopMonitoring` takes no arguments; `updateIntelligenceInfo:` and
+`setScreenCaptureProtection:viewController:` are the forms of `updateIntelligenceState`.
 
 ---
 
@@ -704,6 +788,50 @@ Always test on a **real device** before App Store submission — some signals ar
 ---
 
 ## Changelog
+
+### 2.1.0
+
+- `DIResponse` carries the whole `sdk/v2/device-fingerprint` response in `data` (`toDictionary()` gives it to
+  Objective-C). New server fields reach your app without an SDK update. Removed: `dfrId`, `sdkAction`,
+  `configVersion`, `protectMessage` and `diData` on `DIResponse`, and `DiData`, `DiSignals`, `DiRiskAssessment`,
+  `DiRiskFlags`, `DiDeviceContext`, `DiNetworkContext`. Read them from `data`.
+- `getDI` fetches intelligence first (after at most 2 s for its init) and always sends the result, or its failure, to
+  the server. If the server can't be reached, it returns the intelligence result built on the device in the server's
+  nesting (empty `dfrId`, `diResult.signals.*`, `diResult.recommendedAction` `CHECK_NETWORK`); if intelligence failed
+  too, it throws `INTELLIGENCE_FETCH`. A TLS or pinning failure throws instead of returning that result. getDI waits
+  at most 30 s in all. It no longer returns an empty-`dfrId` "no verdict" result when intelligence runs out of time.
+- Monitoring never acts on a check's answer (above all, never KILLs) after `stopMonitoring()` or once the app went to
+  the background; the request in flight is cancelled.
+- The device check body sends `inId` and `tsId`, as the v1 push does.
+- Monitoring: a check that couldn't reach the server arrives as a `NETWORK` failure (monitoring carries on), not as a
+  result built on the device. Every check requests intelligence, even offline.
+- New `updateIntelligenceState(_:)`: user info, or screen capture protection for a view controller. Calls made
+  before the SDK has started are applied once it does. Android's behaviour analysis and capture context are not
+  available in the iOS intelligence SDK.
+
+### 2.0.0
+- DI phase 1, matching the Android SDK 2.0.0:
+  - Added `getDI(request:)` (async) and its Objective-C form: attested, signed device check returning `dfrId` and `DiData`; failures throw `DIError` with the failing `step`.
+  - Added `setMonitorCallback(_:)` with a `Result<DIResponse, DIError>`: check results on success, and the error when failed device setup terminates monitoring. Monitoring (FOREGROUND / HEARTBEAT) follows the server's `/di/config`; on `KILL` the app is terminated.
+  - Added `stopMonitoring()`; the next `getDI` starts monitoring again if the config has it on.
+  - `getDI` limits the intelligence fetch to the config's `getDiMs` (default 1.5 s); past it, it returns at once with an empty `dfrId` and `diData.signals.status = FAILED`, without a server check.
+  - Intelligence is fetched once its init has completed, whatever the init answered; `INTELLIGENCE_INIT` now means the init did not complete in time (30 s).
+  - SSL pinning retries the manifest load once the network is back, so a fresh install that starts offline recovers without a restart.
+  - Device setup at `initialize`: a device key registered through OtplessEventIO 1.2, then signed `/di/bootstrap` (intelligence credential) and `/di/config`. Offline, it waits for the network.
+  - The device key is an Apple App Attest key where supported (iOS 14+ on a real device): registration sends its `keyId` and `attestationObject`, and each signed call carries an App Attest assertion (`X-OTPL-Scheme: IOS_APP_ATTEST`) under that `keyId`. The `/di/bootstrap` and device-check bodies also carry `appAttestInfo` (`status`, `keyId`, `assertion`, `challenge`), the same object the headless SDK sends on intent; without App Attest it is just `{"status": "<reason>"}`. In the Simulator it falls back to a Secure Enclave / Keychain key with ECDSA signatures (`IOS_ECDSA`).
+  - **Host-app setup:** App Attest works without an entitlement, but Apple then issues development keys. Add the `com.apple.developer.devicecheck.appattest-environment` entitlement set to `production` for App Store and TestFlight builds.
+  - The intelligence credential and config are cached in the Keychain, so later launches start intelligence and monitoring at once.
+  - All platform calls go to `platform.otpless.tech` with SSL pinning.
+- `fetchIntelligence` now waits for the intelligence init instead of failing while it is still running.
+- `fetchIntelligence` pushes to the server whether intelligence succeeded or failed, with the same body as Android:
+  `{data, status: "success"}` or `{status: "failure", message, requestId}` (`requestId` only for an intelligence error),
+  plus the cached `state`, your params, `inId`, `tsId` and `deviceIds` (`idfv`). It returns the push's answer, so a
+  failed fetch can still give a `dfrId`. Any 2xx from the push counts as success.
+- Analytics match Android: `afp_request_intelligence_result` is sent for every intelligence fetch (getDI, monitoring
+  and `fetchIntelligence`); the callback form sends `afp_get_intelligence_async_called`; `afp_init_failed`,
+  `afp_config_cached` and `afp_get_intelligence_sdk_called` are no longer sent.
+- Removed the unused `/sdk/v1/device-fingerprint/config` call (the credential now comes from `/di/bootstrap`).
+- Requires OtplessEventIO 1.2.0.
 
 ### 1.3.0
 - Explicitly set the IdentityFraud (Sign3) environment to `PROD`.

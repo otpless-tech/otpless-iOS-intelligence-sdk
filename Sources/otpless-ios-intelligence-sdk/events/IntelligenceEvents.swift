@@ -27,11 +27,12 @@ internal enum IntelligenceEvents {
         ))
     }
 
-    static func getIntelligenceSdkCalled() {
+    /// The callback form (Android `getIntelligenceAsync`).
+    static func getIntelligenceAsyncCalled() {
         trackEvent(OtplessTrackEvent(
             eventType: .CLIENT_TO_SDK,
             action: .REQUEST,
-            eventName: EventNames.getIntelligenceSdkCalled
+            eventName: EventNames.getIntelligenceAsyncCalled
         ))
     }
 
@@ -61,15 +62,6 @@ internal enum IntelligenceEvents {
             action: .RESPONSE,
             eventName: EventNames.requestIntelligenceResult,
             data: ["result": success ? "success" : "failure"]
-        ))
-    }
-
-    static func configCached(clientId: String) {
-        trackEvent(OtplessTrackEvent(
-            eventType: .SDK,
-            action: .RESPONSE,
-            eventName: EventNames.configCached,
-            data: ["clientId": clientId]
         ))
     }
 
@@ -147,29 +139,23 @@ internal enum IntelligenceEvents {
             eventType: .SDK_TO_OTPLESS,
             action: .RESPONSE,
             eventName: EventNames.pushIntelligenceRetry,
+            url: ApiManager.PUSH_INTELLIGENCE_PATH,
             statusCode: statusCode,
             data: ["delay": delayMs]
         ))
     }
 
-    static func pushIntelligenceFailed() {
+    static func pushIntelligenceFailed(statusCode: Int?) {
         trackEvent(OtplessTrackEvent(
             eventType: .SDK_TO_OTPLESS,
             action: .RESPONSE,
-            eventName: EventNames.pushIntelligenceFailed
+            eventName: EventNames.pushIntelligenceFailed,
+            url: ApiManager.PUSH_INTELLIGENCE_PATH,
+            statusCode: statusCode
         ))
     }
 
     // MARK: - SDK-level failure events
-
-    static func initFailed(reason: String) {
-        trackEvent(OtplessTrackEvent(
-            eventType: .SDK,
-            action: .RESPONSE,
-            eventName: EventNames.initFailed,
-            data: ["reason": reason]
-        ))
-    }
 
     static func getScoreFailed(reason: String) {
         trackEvent(OtplessTrackEvent(
@@ -177,6 +163,69 @@ internal enum IntelligenceEvents {
             action: .RESPONSE,
             eventName: EventNames.getScoreFailed,
             data: ["reason": reason]
+        ))
+    }
+
+    // MARK: - DI phase 1
+
+    /// Device-key registration as seen by this SDK (event-io tracks each raw attempt itself).
+    static func deviceKeyRegister(attempt: Int, error: Error?) {
+        var data: [String: Any] = ["attempt": attempt, "result": error == nil ? "success" : "failure"]
+        let keyError = error as? DeviceKeyError
+        if let keyError = keyError { data["step"] = keyError.code.rawValue }
+        if let error = error { data["reason"] = error.localizedDescription }
+        trackEvent(OtplessTrackEvent(
+            eventType: .SDK,
+            action: .RESPONSE,
+            eventName: EventNames.deviceKeyRegister,
+            data: data,
+            errorCode: keyError?.serverErrorCode
+        ))
+    }
+
+    static func getDICalled() {
+        trackEvent(OtplessTrackEvent(eventType: .CLIENT_TO_SDK, action: .REQUEST, eventName: EventNames.getDICalled))
+    }
+
+    static func getDIResult(success: Bool, step: String? = nil, httpCode: Int? = nil, errorCode: String? = nil) {
+        var data: [String: Any] = ["result": success ? "success" : "failure"]
+        if let step = step { data["step"] = step }
+        trackEvent(OtplessTrackEvent(
+            eventType: .SDK,
+            action: .RESPONSE,
+            eventName: EventNames.getDIResult,
+            statusCode: httpCode,
+            data: data,
+            errorCode: errorCode
+        ))
+    }
+
+    static func protectSkipped(reason: String, trigger: String? = nil, step: String? = nil) {
+        var data: [String: Any] = ["reason": reason]
+        if let trigger = trigger { data["trigger"] = trigger }
+        if let step = step { data["step"] = step }
+        trackEvent(OtplessTrackEvent(eventType: .SDK, action: .RESPONSE, eventName: EventNames.protectCheckSkipped, data: data))
+    }
+
+    static func protectDeviceCheck(trigger: String, requestId: String) {
+        trackEvent(OtplessTrackEvent(
+            eventType: .SDK,
+            action: .REQUEST,
+            eventName: EventNames.protectDeviceCheck,
+            data: ["trigger": trigger, "requestId": requestId]
+        ))
+    }
+
+    static func protectResult(trigger: String, success: Bool, sdkAction: String? = nil, httpCode: Int? = nil, errorCode: String? = nil) {
+        var data: [String: Any] = ["trigger": trigger, "result": success ? "success" : "failure"]
+        if let sdkAction = sdkAction { data["sdkAction"] = sdkAction }
+        trackEvent(OtplessTrackEvent(
+            eventType: .SDK,
+            action: .RESPONSE,
+            eventName: EventNames.protectDeviceCheckResult,
+            statusCode: httpCode,
+            data: data,
+            errorCode: errorCode
         ))
     }
 }

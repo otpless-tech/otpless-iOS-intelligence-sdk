@@ -7,37 +7,6 @@ internal final class ApiRepository: @unchecked Sendable {
         self.apiManager = ApiManager(apiTimeout: apiTimeout)
     }
 
-    // MARK: - Config
-
-    /// Fetches intelligenceClientId + secret from the platform API.
-    /// appId is read from OTPlessIntelligence.shared since it is already set before initialize() is called.
-    func getConfig() async -> Result<ConfigResponse, Error> {
-        let appId = OTPlessIntelligence.shared.merchantAppId
-        let bundleId = Bundle.main.bundleIdentifier ?? ""
-        let queryParams: [String: Any] = [
-            "packageName": bundleId,
-            "platform": "IOS"
-        ]
-        do {
-            let data = try await apiManager.performPlatformRequest(
-                appId: appId,
-                path: ApiManager.GET_CONFIG_PATH,
-                method: "GET",
-                queryParameters: queryParams
-            )
-            return try .success(JSONDecoder().decode(ConfigResponse.self, from: data))
-        } catch let apiError as ApiError {
-            OTPlessLogger.log("Config API error — status: \(apiError.statusCode), message: \(apiError.message)", level: .error)
-            if let body = apiError.responseJson {
-                OTPlessLogger.log("Response body: \(body)", level: .error)
-            }
-            return .failure(apiError)
-        } catch {
-            OTPlessLogger.log("Config request error — \(error.localizedDescription)", level: .error)
-            return .failure(error)
-        }
-    }
-
     // MARK: - Intelligence Push
 
     /// Posts device intelligence data to the platform API.

@@ -24,7 +24,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/otpless-tech/otpless-event-io-ios",
-            from: "1.0.0"
+            from: "1.1.0"
         )
     ],
     targets: [
@@ -43,6 +43,12 @@ let package = Package(
             ],
             path: "Sources/otpless-ios-intelligence-sdk"
 //            ,swiftSettings: [.define("OTPLESS_DEBUG")]
+        ),
+
+        .testTarget(
+            name: "OTPlessIntelligenceTests",
+            dependencies: ["OTPlessIntelligence"],
+            path: "Tests/OTPlessIntelligenceTests"
         )
     ]
 )
